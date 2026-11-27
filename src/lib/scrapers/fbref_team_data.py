@@ -15,9 +15,18 @@ from bs4 import BeautifulSoup, Comment
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-SEASON = "2021-2022"                        
-COMP_ID = 13                                
-LEAGUE_SLUG = "Ligue-1"                
+SEASON = "2021-2022"
+LEAGUE = "ligue-1"  # one of LEAGUES' keys
+
+# file prefix -> (FBref comp id, FBref URL slug, competition name)
+LEAGUES = {
+    "pl":         (9,  "Premier-League", "Premier League"),
+    "la-liga":    (12, "La-Liga",        "La Liga"),
+    "serie-a":    (11, "Serie-A",        "Serie A"),
+    "bundesliga": (20, "Bundesliga",     "Bundesliga"),
+    "ligue-1":    (13, "Ligue-1",        "Ligue 1"),
+}
+COMP_ID, LEAGUE_SLUG, COMP_NAME = LEAGUES[LEAGUE]
 OUT_DIR = os.path.join("..", "data")
 CACHE_HTML = True
 CACHE_DIR = ".cache_fbref"
@@ -206,7 +215,7 @@ def merge_squad_sections_to_wide(sections: Dict[str, pd.DataFrame], season: str)
             wide = pd.merge(wide, st2, on="Squad", how="left")
 
     wide["Season"] = season
-    wide["Comp"] = "Premier League"
+    wide["Comp"] = COMP_NAME
 
     wide.columns = [str(c).strip() for c in wide.columns]
     return wide
@@ -224,6 +233,6 @@ if __name__ == "__main__":
         except Exception as e:
             raise
 
-        out_merged = os.path.join(OUT_DIR, f"ligue-1_{SEASON.replace('-', '_')}_team_merged.csv")
+        out_merged = os.path.join(OUT_DIR, f"{LEAGUE}_{SEASON.replace('-', '_')}_team_merged.csv")
         wide.to_csv(out_merged, index=False)
         print(f"Saved merged team dataset: {out_merged}")
