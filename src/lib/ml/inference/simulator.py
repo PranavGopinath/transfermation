@@ -30,16 +30,38 @@ def _num(s):
 _normalize_cols = F.normalize_columns
 
 
+# Season-total columns: scaled with minutes when a player is added, removed or rebalanced.
+# (Rates like OnOff_xG and Age are left alone; they're minute-weighted downstream.)
+COUNT_COLS = [
+    "Min", "Gls", "Ast", "Sh", "SoT", "SCA", "Tkl", "Int", "Blocks", "PrgP", "PrgC", "PrgR", "Tkl+Int",
+    "npxG", "xAG", "Clr", "Err", "Recov", "AerWon", "AerLost", "onxG", "onxGA", "PSxG+/-",
+]
+SIGNED_COLS = {"PSxG+/-"}  # can legitimately be negative
+
+
 def apply_transfer_to_players(
     team_players_prev: pd.DataFrame,
     incoming_row: pd.Series,
     projected_minutes_in: int,
     outgoing_minutes: dict[str, int] | None = None,
-    cross_league_scale: float = 1.0, 
+    cross_league_scale: float = 1.0,
 ) -> pd.DataFrame:
+    """Single-signing scenario (what the app sends)."""
+    return apply_squad_changes(
+        team_players_prev, [(incoming_row, projected_minutes_in)], outgoing_minutes, cross_league_scale
+    )
 
+
+def apply_squad_changes(
+    team_players_prev: pd.DataFrame,
+    incoming: list[tuple[pd.Series, float]],
+    outgoing_minutes: dict[str, int] | None = None,
+    cross_league_scale: float = 1.0,
+) -> pd.DataFrame:
+    """Edit last season's squad: remove `outgoing_minutes` from named players, add each
+    (player_row, projected_minutes) in `incoming` at his per-90 rates, then rebalance
+    the remaining outfield players so total team minutes are unchanged."""
     df = _normalize_cols(team_players_prev.copy())
-    COUNT_COLS = ["Min","Gls","Ast","Sh","SoT","SCA","Tkl","Int","Blocks","PrgP","PrgC","PrgR","Tkl+Int"]
     for c in COUNT_COLS:
         if c in df.columns:
             df[c] = _num(df[c]).astype(float)
@@ -62,28 +84,32 @@ def apply_transfer_to_players(
                     cur = _num(df.loc[mask, col]).astype(float)
                     df.loc[mask, col] = (cur * (1.0 - frac)).astype(float)
 
-    inc = _normalize_cols(pd.DataFrame([incoming_row])).iloc[0].to_dict()
-    inc["Squad"] = df["Squad"].iloc[0]
-    if "Comp" in df.columns:
-        inc["Comp"] = df["Comp"].iloc[0]
-    # The incoming row holds the player's season totals over the minutes he actually
-    # played. Rescale those totals to the projected minutes (i.e. keep his per-90
-    # rates) so a full season of output isn't credited to a partial-season projection.
-    actual_min = float(_num(pd.Series([inc.get("Min")])).fillna(0.0).iloc[0])
-    projected_min = float(projected_minutes_in)
-    minutes_ratio = projected_min / actual_min if actual_min > 0 else 0.0
+    inc_rows = []
+    for incoming_row, projected_minutes_in in incoming:
+        inc = _normalize_cols(pd.DataFrame([incoming_row])).iloc[0].to_dict()
+        inc["Squad"] = df["Squad"].iloc[0]
+        if "Comp" in df.columns:
+            inc["Comp"] = df["Comp"].iloc[0]
+        # The incoming row holds the player's season totals over the minutes he actually
+        # played. Rescale those totals to the projected minutes (i.e. keep his per-90
+        # rates) so a full season of output isn't credited to a partial-season projection.
+        actual_min = float(_num(pd.Series([inc.get("Min")])).fillna(0.0).iloc[0])
+        projected_min = float(projected_minutes_in)
+        minutes_ratio = projected_min / actual_min if actual_min > 0 else 0.0
+        for col in COUNT_COLS:
+            if col == "Min":
+                continue
+            val = _num(pd.Series([inc.get(col)])).iloc[0] if col in inc else np.nan
+            if pd.isna(val):
+                continue
+            inc[col] = cross_league_scale * float(val) * minutes_ratio
+        inc["Min"] = projected_min
+        inc_rows.append(inc)
 
-    for col in COUNT_COLS:
-        if col == "Min":
-            continue
-        val = _num(pd.Series([inc.get(col)])).iloc[0] if col in inc else np.nan
-        if pd.isna(val):
-            continue
-        inc[col] = cross_league_scale * float(val) * minutes_ratio
-
-    inc["Min"] = projected_min
-
-    df = pd.concat([df, pd.DataFrame([inc])], ignore_index=True)
+    n_existing = len(df)
+    if inc_rows:
+        df = pd.concat([df, pd.DataFrame(inc_rows)], ignore_index=True)
+    incoming_mask = pd.Series(df.index >= n_existing, index=df.index)
 
     total_after = float(_num(df.get("Min", 0)).fillna(0).sum())
     delta = total_after - team_minutes_baseline
@@ -94,8 +120,7 @@ def apply_transfer_to_players(
         else:
             outfield_mask = pd.Series(True, index=df.index)
 
-        incoming_idx = df.index[-1]
-        candidates = df.index[outfield_mask & (df.index != incoming_idx)]
+        candidates = df.index[outfield_mask & ~incoming_mask]
 
         if delta > 0:
             df = df.copy()
@@ -142,12 +167,14 @@ def apply_transfer_to_players(
                             df.at[idx, col] = float(_num(df.at[idx, col])) * float(factor_up)
 
     for c in COUNT_COLS:
-        if c in df.columns:
+        if c in df.columns and c not in SIGNED_COLS:
             arr = _num(df[c]).astype(float)
             arr[arr < 0] = 0.0
             df[c] = arr
 
     return df
+
+
 def _team_league(team: str, season: str) -> str:
     tables = F.load_team_tables(season)
     row = tables[tables["Squad"].str.lower() == team.lower()]
@@ -215,8 +242,7 @@ def build_feature_vector_with_swap(
     # A player who moved mid-season has one row per club; combine them into one season line.
     incoming_row = inc_rows.iloc[0].copy()
     if len(inc_rows) > 1:
-        count_cols = [c for c in ["Min", "Gls", "Ast", "Sh", "SoT", "SCA", "Tkl", "Int", "Blocks",
-                                  "PrgP", "PrgC", "PrgR", "Tkl+Int"] if c in inc_rows.columns]
+        count_cols = [c for c in COUNT_COLS if c in inc_rows.columns]
         incoming_row[count_cols] = inc_rows[count_cols].apply(_num).sum()
 
     team_prev_swapped = apply_transfer_to_players(

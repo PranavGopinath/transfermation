@@ -84,17 +84,40 @@ def _team_tables_cached(season: str) -> pd.DataFrame:
     df["Squad"] = df["Squad"].astype(str).str.strip()
     df["Comp"] = df["Comp"].map(normalize_comp)
     df["Season"] = season
-    return df[["Season", "Squad", "Comp", "MP", "Pts"]]
+    return df[["Season", "Squad", "Comp", "MP", "Pts", "GD", "xG", "xGA", "xGD"]]
 
 
 def load_team_tables(season: str) -> pd.DataFrame:
-    """League tables for all Big 5 leagues in a season (Squad, Comp, MP, Pts)."""
+    """League tables for all Big 5 leagues in a season (Squad, Comp, MP, Pts, GD, xG, xGA, xGD)."""
     return _team_tables_cached(season).copy()
+
+
+# Defensive / on-pitch columns that fbref_clean dropped, recovered from fbref_merged.
+# merged column -> name used here. Merged files repeat some headers across FBref
+# tables, so pandas suffixes them (.1); "On-Off.1" is the xG on-off, "Won"/"Lost_misc"
+# are aerial duels from the misc table.
+MERGED_EXTRAS = {
+    "onxG": "onxG", "onxGA": "onxGA", "On-Off.1": "OnOff_xG",
+    "Err": "Err", "Recov": "Recov", "Won": "AerWon", "Lost_misc": "AerLost",
+}
+
+
+def _merged_extras(season: str) -> pd.DataFrame:
+    m = pd.read_csv(DATA_DIR / f"fbref_merged_{_s(season)}.csv", low_memory=False)
+    keep = ["Player", "Squad", "Nation"] + [c for c in MERGED_EXTRAS if c in m.columns]
+    m = m[keep].rename(columns=MERGED_EXTRAS)
+    for k in ("Player", "Squad"):
+        m[k] = m[k].astype(str).str.strip()
+    for c in MERGED_EXTRAS.values():
+        if c in m.columns:
+            m[c] = _num(m[c])
+    return m.drop_duplicates(subset=["Player", "Squad", "Nation"])
 
 
 @lru_cache(maxsize=None)
 def _players_cached(season: str) -> pd.DataFrame:
     df = normalize_columns(pd.read_csv(DATA_DIR / f"fbref_clean_{_s(season)}.csv"))
+    df = df.merge(_merged_extras(season), on=["Player", "Squad", "Nation"], how="left")
     # fbref_clean has no league column; every squad appears in exactly one team table.
     df["Comp"] = df["Squad"].map(_team_tables_cached(season).set_index("Squad")["Comp"])
     return df[df["Comp"].notna()].reset_index(drop=True)
@@ -196,3 +219,35 @@ def build_row(team: str, league: str, target_season: str, hist_rows: List[dict],
     out["missing_prev"] = int(not hist_rows)
     out.update(league_one_hot(league))
     return out
+
+
+# ---------------------------------------------------------------------------
+# v3 squad profile (used by the change model): attack, defense, GK and on-pitch impact
+# ---------------------------------------------------------------------------
+PROFILE_COUNTS = {  # player season total -> team per-90 feature
+    "npxG": "npxg", "xAG": "xag", "SCA": "sca", "PrgP": "prgp", "PrgC": "prgc",
+    "Tkl+Int": "tklint", "Blocks": "blocks", "Clr": "clr", "Err": "err", "Recov": "recov",
+    "AerWon": "aerwon", "AerLost": "aerlost", "PSxG+/-": "gk_psxg_pm",
+}
+PROFILE_RATES = {"OnOff_xG": "onoff_xg", "Age": "age"}  # minute-weighted averages
+PROFILE_FEATURES = list(PROFILE_COUNTS.values()) + list(PROFILE_RATES.values())
+
+
+def squad_profile(players: pd.DataFrame) -> pd.DataFrame:
+    """One row per squad: per-90 team rates for PROFILE_COUNTS and minute-weighted
+    averages for PROFILE_RATES."""
+    df = normalize_columns(players.copy())
+    out = []
+    for squad, g in df.groupby("Squad"):
+        mins = _num(g["Min"]).fillna(0.0)
+        tot = float(mins.sum())
+        row = {"Squad": squad}
+        for col, name in PROFILE_COUNTS.items():
+            total = float(_num(g[col]).fillna(0.0).sum()) if col in g else 0.0
+            row[name] = total / (tot / 90.0) if tot > 0 else np.nan
+        for col, name in PROFILE_RATES.items():
+            v = _num(g[col]) if col in g else pd.Series(np.nan, index=g.index)
+            ok = v.notna() & (mins > 0)
+            row[name] = float((v[ok] * mins[ok]).sum() / mins[ok].sum()) if ok.any() else np.nan
+        out.append(row)
+    return pd.DataFrame(out)
