@@ -27,7 +27,8 @@ from src.lib.ml.inference import simulator as sim  # noqa: E402
 from src.lib.ml.scripts import v2  # noqa: E402
 
 OUT_DIR = ROOT / "src/lib/ml/v2/big5/backtest"
-WINDOWS = [("2022-2023", "2023-2024"), ("2023-2024", "2024-2025")]
+# Every consecutive (prev, t) pair whose model has at least one earlier target season to train on.
+WINDOWS = [(v2.TARGET_SEASONS[i - 1], v2.TARGET_SEASONS[i]) for i in range(1, len(v2.TARGET_SEASONS))]
 N_BOOT = 2000
 RNG = np.random.default_rng(42)
 

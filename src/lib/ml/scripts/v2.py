@@ -34,10 +34,14 @@ from src.lib.ml import features as F  # noqa: E402
 
 MODELS_DIR = ROOT / "src/lib/ml/v2/big5"
 
-FEATURE_SEASONS = ["2021-2022", "2022-2023", "2023-2024"]
-TARGET_SEASONS = ["2022-2023", "2023-2024", "2024-2025"]
-CV_FOLDS = [dict(train=["2022-2023"], val="2023-2024")]
-TEST_SEASON = "2024-2025"
+# Seasons come from the data on disk, so adding a season's CSVs is enough to retrain on it.
+# Each target season t is predicted from seasons before t; the latest season is held out
+# as the test set, and CV is an expanding window over the target seasons before it.
+SEASONS = F.available_seasons()
+FEATURE_SEASONS = SEASONS[:-1]
+TARGET_SEASONS = SEASONS[1:]
+TEST_SEASON = TARGET_SEASONS[-1]
+CV_FOLDS = [dict(train=TARGET_SEASONS[:i], val=TARGET_SEASONS[i]) for i in range(1, len(TARGET_SEASONS) - 1)]
 RANDOM_SEED = 42
 
 FEATURE_SETS = {
