@@ -1,10 +1,15 @@
 import os
-import time
 from io import StringIO
 
 import pandas as pd
-import requests
 from bs4 import BeautifulSoup, Comment
+
+try:
+    from .fbref_http import fetch
+except ImportError:  # run as a script from this directory
+    from fbref_http import fetch
+
+DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data")
 
 table_types = {
     "standard": "stats",
@@ -26,8 +31,6 @@ TABLE_ID_OVERRIDES = {
     "keepersadv": "stats_keeper_adv",
     "playingtime": "stats_playing_time", 
 }
-
-HEADERS = {"User-Agent": "Mozilla/5.0"}
 
 def _flatten_columns(df: pd.DataFrame) -> pd.DataFrame:
     if isinstance(df.columns, pd.MultiIndex):
@@ -82,17 +85,11 @@ def parse_fbref_table_by_id(html: str, table_id: str) -> pd.DataFrame | None:
     return None
 
 def extract_table_from_url(url: str, table_id: str) -> pd.DataFrame | None:
-    try:
-        print(f"Scraping from {url}")
-        res = requests.get(url, headers=HEADERS, timeout=30)
-        res.raise_for_status()
-        df = parse_fbref_table_by_id(res.text, table_id)
-        if df is None:
-            print(f"⚠️ No table with id '{table_id}' found.")
-        return df
-    except Exception as e:
-        print(f"⚠️ Failed to fetch from {url}: {e}")
-        return None
+    html = fetch(url)  # rate limited + cached; raises RateLimited on 429
+    df = parse_fbref_table_by_id(html, table_id)
+    if df is None:
+        print(f"⚠️ No table with id '{table_id}' found at {url}")
+    return df
 
 def collect_season_player_stats(season: str, save_csv: bool = True):
     base_url = f"https://fbref.com/en/comps/Big5/{season}/"
@@ -102,7 +99,6 @@ def collect_season_player_stats(season: str, save_csv: bool = True):
         url = f"{base_url}{path}/players/{season}-Big-5-European-Leagues-Stats"
         table_id = TABLE_ID_OVERRIDES.get(path, f"stats_{path}")
         df = extract_table_from_url(url, table_id)
-        time.sleep(3.0)
         if df is not None:
             all_tables[name] = df
         else:
@@ -132,7 +128,7 @@ def collect_season_player_stats(season: str, save_csv: bool = True):
     merged_df["Season"] = season
 
     if save_csv:
-        out_dir = os.path.join("..", "data")
+        out_dir = DATA_DIR
         os.makedirs(out_dir, exist_ok=True)
         out_path = os.path.join(out_dir, f"fbref_merged_{season.replace('-', '_')}.csv")
         merged_df.to_csv(out_path, index=False)
@@ -141,5 +137,6 @@ def collect_season_player_stats(season: str, save_csv: bool = True):
     return merged_df
 
 if __name__ == "__main__":
-    season = "2024-2025"
-    collect_season_player_stats(season)
+    import sys
+    for season in sys.argv[1:] or ["2024-2025"]:
+        collect_season_player_stats(season)
