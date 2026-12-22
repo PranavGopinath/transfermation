@@ -1,123 +1,67 @@
 from __future__ import annotations
+
+import json
+import sys
 from pathlib import Path
+
 import joblib
 import numpy as np
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[4]
-LEAGUE_SLUG = "pl"
-DATA_DIR   = ROOT / "src/lib/data"               
-MODELS_DIR = ROOT / f"src/lib/ml/v1/{LEAGUE_SLUG}"  
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from src.lib.ml import features as F  # noqa: E402
+
+MODELS_DIR = ROOT / "src/lib/ml/v2/big5"
 PIPE = joblib.load(MODELS_DIR / "pipeline.joblib")
+META = json.loads((MODELS_DIR / "metadata.json").read_text())
 
-
-LEAGUE_NAME = "Premier League"            
-BASES = ["gls_per90","ast_per90","sot_per90","sca_per90","tklint_per90","blocks_per90","prgp_per90","prgc_per90","prgr_per90","avg_age_mwa"]
-TREND_FEATURES = [f"trend_{m}" for m in BASES] + ["trend_team_minutes"]
-NON_TREND_NUMS = [f"last1_{m}" for m in BASES] + [f"expw_{m}" for m in BASES] + ["last1_team_minutes","expw_team_minutes","history_len","promoted","missing_prev"]
-NUM_FEATURES = NON_TREND_NUMS + TREND_FEATURES
 
 def previous_season(season: str) -> str:
-    a, b = season.split("-")
-    y1, y2 = int(a), int(b)
+    y1 = int(season.split("-")[0])
     return f"{y1-1}-{y1}"
-def _num(s): return pd.to_numeric(s, errors="coerce")
-def _normalize_cols(df: pd.DataFrame) -> pd.DataFrame:
-    lo = {c.lower(): c for c in df.columns}
-    alias = {
-        "squad":"Squad","team":"Squad","club":"Squad",
-        "comp":"Comp","competition":"Comp","league":"Comp",
-        "player":"Player","name":"Player",
-        "min":"Min","minutes":"Min",
-        "gls":"Gls","goals":"Gls","ast":"Ast","assists":"Ast",
-        "sh":"Sh","shots":"Sh","sot":"SoT",
-        "prgp":"PrgP","prgc":"PrgC","prgr":"PrgR",
-        "tkl+int":"Tkl+Int","tkl":"Tkl","int":"Int",
-        "blocks":"Blocks","age":"Age","sca":"SCA",
-    }
-    for k,t in alias.items():
-        if k in lo and t not in df.columns:
-            df = df.rename(columns={lo[k]: t})
-    if "Tkl+Int" not in df.columns and {"Tkl","Int"}.issubset(df.columns):
-        df["Tkl+Int"] = _num(df["Tkl"]) + _num(df["Int"])
-    df.columns = [str(c).strip() for c in df.columns]
-    return df
 
-def _load_players(season: str, league_name: str) -> pd.DataFrame:
-    p = DATA_DIR / f"fbref_merged_{season.replace('-', '_')}.csv"
-    df = pd.read_csv(p)
-    df = _normalize_cols(df)
-    if "Comp" in df.columns:
-        df = df[df["Comp"].astype(str).str.lower().str.contains(league_name.lower(), na=False)]
-    for k in ["Player","Squad"]: 
-        if k in df.columns: df[k] = df[k].astype(str).str.strip()
-    return df
 
-def _team_features_from_players(players: pd.DataFrame) -> pd.DataFrame:
-    df = _normalize_cols(players)
-    if "Comp" in df.columns:
-        df = df[df["Comp"].astype(str).str.lower().str.contains(LEAGUE_NAME.lower(), na=False)]
-    g = df.groupby("Squad", as_index=False)
-    feats = []
-    for squad, gg in g:
-        mins = _num(gg.get("Min", 0)).fillna(0)
-        tot_min = float(mins.sum())
-        def per90_total(col):
-            total = float(_num(gg.get(col, 0)).fillna(0).sum())
-            return (total / (tot_min / 90.0)) if tot_min > 0 else np.nan
-        def mwa(col):
-            s = _num(gg.get(col, 0)).fillna(0)
-            return float((s*mins).sum()/mins.sum()) if mins.sum() > 0 else np.nan
-        feats.append({
-            "Squad": squad,
-            "team_minutes": tot_min,
-            "gls_per90": per90_total("Gls"),
-            "ast_per90": per90_total("Ast"),
-            "sh_per90": per90_total("Sh"),
-            "sot_per90": per90_total("SoT"),
-            "sca_per90": per90_total("SCA"),
-            "tklint_per90": per90_total("Tkl+Int"),
-            "blocks_per90": per90_total("Blocks"),
-            "prgp_per90": per90_total("PrgP"),
-            "prgc_per90": per90_total("PrgC"),
-            "prgr_per90": per90_total("PrgR"),
-            "avg_age_mwa": mwa("Age"),
-        })
-    return pd.DataFrame(feats)
+def _num(s):
+    return pd.to_numeric(s, errors="coerce")
 
-def _expw(vals: list[float], half_life=1.0) -> float:
-    arr = np.array(vals, float)
-    m = np.isfinite(arr)
-    if not m.any(): return np.nan
-    ages = np.arange(len(arr), dtype=float) 
-    w = 0.5 ** (ages / half_life)
-    w = (w[m] / w[m].sum())
-    return float((arr[m] * w).sum())
 
-def _trend(vals: list[float]) -> float:
-    arr = np.array(vals, float)
-    m = np.isfinite(arr)
-    if m.sum() < 2: return 0.0
-    x = np.arange(len(arr), dtype=float)[m]
-    y = arr[m]
-    return float(np.polyfit(x, y, 1)[0])
+_normalize_cols = F.normalize_columns
 
-def _history_seasons(target_season: str, available: list[str]) -> list[str]:
-    ty = int(target_season.split("-")[0])
-    hist = [s for s in available if int(s.split("-")[0]) <= ty-1]
-    hist.sort(key=lambda s: int(s.split("-")[0]), reverse=True)
-    return hist
+
+# Season-total columns: scaled with minutes when a player is added, removed or rebalanced.
+# (Rates like OnOff_xG and Age are left alone; they're minute-weighted downstream.)
+COUNT_COLS = [
+    "Min", "Gls", "Ast", "Sh", "SoT", "SCA", "Tkl", "Int", "Blocks", "PrgP", "PrgC", "PrgR", "Tkl+Int",
+    "npxG", "xAG", "Clr", "Err", "Recov", "AerWon", "AerLost", "onxG", "onxGA", "PSxG+/-",
+]
+SIGNED_COLS = {"PSxG+/-"}  # can legitimately be negative
+
 
 def apply_transfer_to_players(
     team_players_prev: pd.DataFrame,
     incoming_row: pd.Series,
     projected_minutes_in: int,
     outgoing_minutes: dict[str, int] | None = None,
-    cross_league_scale: float = 1.0, 
+    cross_league_scale: float = 1.0,
 ) -> pd.DataFrame:
+    """Single-signing scenario (what the app sends)."""
+    return apply_squad_changes(
+        team_players_prev, [(incoming_row, projected_minutes_in)], outgoing_minutes, cross_league_scale
+    )
 
+
+def apply_squad_changes(
+    team_players_prev: pd.DataFrame,
+    incoming: list[tuple[pd.Series, float]],
+    outgoing_minutes: dict[str, int] | None = None,
+    cross_league_scale: float = 1.0,
+) -> pd.DataFrame:
+    """Edit last season's squad: remove `outgoing_minutes` from named players, add each
+    (player_row, projected_minutes) in `incoming` at his per-90 rates, then rebalance
+    the remaining outfield players so total team minutes are unchanged."""
     df = _normalize_cols(team_players_prev.copy())
-    COUNT_COLS = ["Min","Gls","Ast","Sh","SoT","SCA","Tkl","Int","Blocks","PrgP","PrgC","PrgR","Tkl+Int"]
     for c in COUNT_COLS:
         if c in df.columns:
             df[c] = _num(df[c]).astype(float)
@@ -140,28 +84,32 @@ def apply_transfer_to_players(
                     cur = _num(df.loc[mask, col]).astype(float)
                     df.loc[mask, col] = (cur * (1.0 - frac)).astype(float)
 
-    inc = _normalize_cols(pd.DataFrame([incoming_row])).iloc[0].to_dict()
-    inc["Squad"] = df["Squad"].iloc[0]
-    if "Comp" in df.columns:
-        inc["Comp"] = df["Comp"].iloc[0]
-    # The incoming row holds the player's season totals over the minutes he actually
-    # played. Rescale those totals to the projected minutes (i.e. keep his per-90
-    # rates) so a full season of output isn't credited to a partial-season projection.
-    actual_min = float(_num(pd.Series([inc.get("Min")])).fillna(0.0).iloc[0])
-    projected_min = float(projected_minutes_in)
-    minutes_ratio = projected_min / actual_min if actual_min > 0 else 0.0
+    inc_rows = []
+    for incoming_row, projected_minutes_in in incoming:
+        inc = _normalize_cols(pd.DataFrame([incoming_row])).iloc[0].to_dict()
+        inc["Squad"] = df["Squad"].iloc[0]
+        if "Comp" in df.columns:
+            inc["Comp"] = df["Comp"].iloc[0]
+        # The incoming row holds the player's season totals over the minutes he actually
+        # played. Rescale those totals to the projected minutes (i.e. keep his per-90
+        # rates) so a full season of output isn't credited to a partial-season projection.
+        actual_min = float(_num(pd.Series([inc.get("Min")])).fillna(0.0).iloc[0])
+        projected_min = float(projected_minutes_in)
+        minutes_ratio = projected_min / actual_min if actual_min > 0 else 0.0
+        for col in COUNT_COLS:
+            if col == "Min":
+                continue
+            val = _num(pd.Series([inc.get(col)])).iloc[0] if col in inc else np.nan
+            if pd.isna(val):
+                continue
+            inc[col] = cross_league_scale * float(val) * minutes_ratio
+        inc["Min"] = projected_min
+        inc_rows.append(inc)
 
-    for col in COUNT_COLS:
-        if col == "Min":
-            continue
-        val = _num(pd.Series([inc.get(col)])).iloc[0] if col in inc else np.nan
-        if pd.isna(val):
-            continue
-        inc[col] = cross_league_scale * float(val) * minutes_ratio
-
-    inc["Min"] = projected_min
-
-    df = pd.concat([df, pd.DataFrame([inc])], ignore_index=True)
+    n_existing = len(df)
+    if inc_rows:
+        df = pd.concat([df, pd.DataFrame(inc_rows)], ignore_index=True)
+    incoming_mask = pd.Series(df.index >= n_existing, index=df.index)
 
     total_after = float(_num(df.get("Min", 0)).fillna(0).sum())
     delta = total_after - team_minutes_baseline
@@ -172,8 +120,7 @@ def apply_transfer_to_players(
         else:
             outfield_mask = pd.Series(True, index=df.index)
 
-        incoming_idx = df.index[-1]
-        candidates = df.index[outfield_mask & (df.index != incoming_idx)]
+        candidates = df.index[outfield_mask & ~incoming_mask]
 
         if delta > 0:
             df = df.copy()
@@ -220,118 +167,116 @@ def apply_transfer_to_players(
                             df.at[idx, col] = float(_num(df.at[idx, col])) * float(factor_up)
 
     for c in COUNT_COLS:
-        if c in df.columns:
+        if c in df.columns and c not in SIGNED_COLS:
             arr = _num(df[c]).astype(float)
             arr[arr < 0] = 0.0
             df[c] = arr
 
     return df
-def build_feature_vector_baseline(team: str, target_season: str) -> pd.DataFrame:
-    prev = previous_season(target_season)              
-    available = sorted({p.name.split("fbref_merged_")[-1].split(".csv")[0].replace("_","-")
-                        for p in DATA_DIR.glob("fbref_merged_*.csv")})
-    hist = _history_seasons(target_season, available)
+
+
+def _team_league(team: str, season: str) -> str:
+    tables = F.load_team_tables(season)
+    row = tables[tables["Squad"].str.lower() == team.lower()]
+    if row.empty:
+        raise ValueError(f"{team} not found in {season} league tables.")
+    return row.iloc[0]["Comp"]
+
+
+def _league_matches(league: str, season: str) -> int:
+    """Matches per team in the league, taken from the most recent table we have."""
+    tables = F.load_team_tables(season)
+    return int(tables.loc[tables["Comp"] == league, "MP"].max())
+
+
+def _build_feature_vector(team: str, target_season: str, swapped_prev: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Feature row for `team` in `target_season`. If `swapped_prev` is given, it replaces
+    the team's squad in the previous season (the transfer scenario)."""
+    prev = previous_season(target_season)
+    hist = F.history_seasons_for(target_season, F.available_seasons())
     if not hist or hist[0] != prev:
         raise ValueError(f"Expected history's most recent season to be {prev}, found {hist[:1]}")
+    league = _team_league(team, prev)
 
     hist_rows = []
-    for s in hist:                                     
-        feats = _team_features_from_players(_load_players(s, LEAGUE_NAME))
+    for s in hist:
+        players = F.load_players(s)
+        players = players[players["Comp"] == league]
+        if s == prev and swapped_prev is not None:
+            players = pd.concat(
+                [players[players["Squad"].str.lower() != team.lower()], swapped_prev], ignore_index=True
+            )
+        feats = F.team_features_from_players(players)  # league-relative stats need the whole league
         row = feats[feats["Squad"].str.lower() == team.lower()]
         if not row.empty:
             hist_rows.append(row.iloc[0].to_dict())
 
-    out = {"Season": target_season, "Squad": team,
-           "history_len": len(hist_rows), "promoted": 0, "missing_prev": int(len(hist_rows)==0)}
-    for m in BASES + ["team_minutes"]:
-        seq = [r.get(m, np.nan) for r in hist_rows]    
-        out[f"last1_{m}"] = seq[0] if seq else np.nan
-        out[f"expw_{m}"]  = _expw(seq) if seq else np.nan
-        out[f"trend_{m}"] = _trend(seq) if seq else 0.0
-    X = pd.DataFrame([out])
-    for c in NUM_FEATURES:
-        if c not in X.columns: X[c] = np.nan
-    return X[["Season","Squad"] + NUM_FEATURES]
+    return pd.DataFrame([F.build_row(team, league, target_season, hist_rows, promoted=0)])
+
+
+def build_feature_vector_baseline(team: str, target_season: str) -> pd.DataFrame:
+    return _build_feature_vector(team, target_season)
+
 
 def build_feature_vector_with_swap(
     team: str,
     target_season: str,
     incoming_player_name: str,
-    incoming_source_season: str | None, 
+    incoming_source_season: str | None,
     projected_minutes_in: int,
-    outgoing_minutes: dict[str,int] | None = None,
+    outgoing_minutes: dict[str, int] | None = None,
     cross_league_scale: float = 1.0,
 ) -> pd.DataFrame:
-    prev = previous_season(target_season)              
+    prev = previous_season(target_season)
     if incoming_source_season is not None and incoming_source_season != prev:
         raise ValueError(f"incoming_source_season must be {prev} for target {target_season}, got {incoming_source_season}")
 
-   
-    available = sorted({p.name.split("fbref_merged_")[-1].split(".csv")[0].replace("_","-")
-                        for p in DATA_DIR.glob("fbref_merged_*.csv")})
-    hist = _history_seasons(target_season, available)
-    if not hist or hist[0] != prev:
-        raise ValueError(f"Expected history's most recent season to be {prev}, found {hist[:1]}")
-
-    prev_players = _load_players(prev, LEAGUE_NAME)
+    prev_players = F.load_players(prev)
     team_prev = prev_players[prev_players["Squad"].str.lower() == team.lower()].copy()
     if team_prev.empty:
         raise ValueError(f"{team} not found in {prev} players.")
 
-    src_df = _load_players(prev, "")
-    inc_rows = src_df[src_df["Player"].str.lower() == incoming_player_name.lower()]
+    inc_rows = prev_players[prev_players["Player"].str.lower() == incoming_player_name.lower()]
     if inc_rows.empty:
         raise ValueError(f"Incoming player {incoming_player_name} not found in season {prev}.")
-    incoming_row = inc_rows.iloc[0]
+    # A player who moved mid-season has one row per club; combine them into one season line.
+    incoming_row = inc_rows.iloc[0].copy()
+    if len(inc_rows) > 1:
+        count_cols = [c for c in COUNT_COLS if c in inc_rows.columns]
+        incoming_row[count_cols] = inc_rows[count_cols].apply(_num).sum()
 
     team_prev_swapped = apply_transfer_to_players(
-        team_prev, incoming_row, projected_minutes_in,
-        outgoing_minutes, cross_league_scale=cross_league_scale
+        team_prev, incoming_row, projected_minutes_in, outgoing_minutes, cross_league_scale=cross_league_scale
     )
+    return _build_feature_vector(team, target_season, swapped_prev=team_prev_swapped)
 
-    hist_rows = []
-    for s in hist:                                     
-        feats = (_team_features_from_players(team_prev_swapped)
-                 if s == prev else
-                 _team_features_from_players(_load_players(s, LEAGUE_NAME)))
-        row = feats[feats["Squad"].str.lower() == team.lower()]
-        if not row.empty:
-            hist_rows.append(row.iloc[0].to_dict())
-
-    out = {"Season": target_season, "Squad": team,
-           "history_len": len(hist_rows), "promoted": 0, "missing_prev": int(len(hist_rows)==0)}
-    for m in BASES + ["team_minutes"]:
-        seq = [r.get(m, np.nan) for r in hist_rows]
-        out[f"last1_{m}"] = seq[0] if seq else np.nan
-        out[f"expw_{m}"]  = _expw(seq) if seq else np.nan
-        out[f"trend_{m}"] = _trend(seq) if seq else 0.0
-
-    X = pd.DataFrame([out])
-    for c in NUM_FEATURES:
-        if c not in X.columns: X[c] = np.nan
-    return X[["Season","Squad"] + NUM_FEATURES]
 
 def predict_with_and_without_transfer(
     team: str,
     target_season: str,
     incoming_player_name: str,
     projected_minutes_in: int,
-    outgoing_minutes: dict[str,int] | None = None,
+    outgoing_minutes: dict[str, int] | None = None,
     cross_league_scale: float = 1.0,
 ) -> dict:
-    X_base = build_feature_vector_baseline(team, target_season)
-    base_pred = float(PIPE.predict(X_base)[0])
+    prev = previous_season(target_season)
+    league = _team_league(team, prev)
+    matches = _league_matches(league, prev)
 
+    # The model predicts points per game; scale by the league's schedule length.
+    base_pred = float(PIPE.predict(build_feature_vector_baseline(team, target_season))[0]) * matches
     X_swap = build_feature_vector_with_swap(
         team, target_season, incoming_player_name, None,
-        projected_minutes_in, outgoing_minutes, cross_league_scale
+        projected_minutes_in, outgoing_minutes, cross_league_scale,
     )
-    with_pred = float(PIPE.predict(X_swap)[0])
+    with_pred = float(PIPE.predict(X_swap)[0]) * matches
 
     return {
         "season_target": target_season,
-        "season_features_from": previous_season(target_season),
+        "season_features_from": prev,
+        "league": league,
+        "matches": matches,
         "points_base": base_pred,
         "points_with": with_pred,
-        "delta": with_pred - base_pred
+        "delta": with_pred - base_pred,
     }

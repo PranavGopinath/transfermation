@@ -1,0 +1,101 @@
+{
+  "pooled": {
+    "n_clubs": 165,
+    "mae_base": 9.617314994802298,
+    "mae_with_transfers": 9.851025068367626,
+    "mae_oracle": 8.24881713812485,
+    "slope": 0.2832178843185978,
+    "slope_ci95": [
+      -0.13775438300751758,
+      0.6628090541497751
+    ],
+    "corr": 0.1099920929579181,
+    "sign_agreement": 0.5503355704697986,
+    "mean_abs_pred_delta": 3.509939499458786,
+    "mean_abs_actual_change_vs_base": 9.617314994802298
+  },
+  "by_window": {
+    "2022-2023->2023-2024": {
+      "n_clubs": 83,
+      "mae_base": 9.719933362474897,
+      "mae_with_transfers": 10.311531217615594,
+      "mae_oracle": 8.45318324018294,
+      "slope": 0.0938939123216741,
+      "slope_ci95": [
+        -0.41673655457840847,
+        0.5726157742935924
+      ],
+      "corr": 0.04202797543318704,
+      "sign_agreement": 0.4935064935064935,
+      "mean_abs_pred_delta": 4.244326089337269,
+      "mean_abs_actual_change_vs_base": 9.719933362474897
+    },
+    "2023-2024->2024-2025": {
+      "n_clubs": 82,
+      "mae_base": 9.513445183621494,
+      "mae_with_transfers": 9.384902990470295,
+      "mae_oracle": 8.041958766529467,
+      "slope": 0.7081434773389436,
+      "slope_ci95": [
+        0.014492643366697545,
+        1.3693647234364528
+      ],
+      "corr": 0.2247227821940506,
+      "sign_agreement": 0.6111111111111112,
+      "mean_abs_pred_delta": 2.7665969755573947,
+      "mean_abs_actual_change_vs_base": 9.513445183621494
+    }
+  },
+  "by_coverage": {
+    "<50%": {
+      "n_clubs": 50,
+      "mae_base": 9.136775204170055,
+      "mae_with_transfers": 8.651422979934203,
+      "mae_oracle": 8.351345923687957,
+      "slope": 0.6164222174793991,
+      "slope_ci95": [
+        0.1449289876887794,
+        1.1012111934931006
+      ],
+      "corr": 0.29306194519695433,
+      "sign_agreement": 0.675,
+      "mean_abs_pred_delta": 3.704164882745336,
+      "mean_abs_actual_change_vs_base": 9.136775204170055
+    },
+    "50-80%": {
+      "n_clubs": 66,
+      "mae_base": 10.263225887793569,
+      "mae_with_transfers": 10.33403564699704,
+      "mae_oracle": 8.51934519952524,
+      "slope": 0.18611016922149556,
+      "slope_ci95": [
+        -0.784624453170842,
+        1.0728588502300946
+      ],
+      "corr": 0.06184337393470797,
+      "sign_agreement": 0.5806451612903226,
+      "mean_abs_pred_delta": 3.221474164357683,
+      "mean_abs_actual_change_vs_base": 10.263225887793569
+    },
+    ">80%": {
+      "n_clubs": 49,
+      "mae_base": 9.237659292642874,
+      "mae_with_transfers": 10.42452315473762,
+      "mae_oracle": 7.779811192602786,
+      "slope": -0.35740152257013813,
+      "slope_ci95": [
+        -0.9615340511225784,
+        0.25895223721745664
+      ],
+      "corr": -0.15468707883386212,
+      "sign_agreement": 0.40425531914893614,
+      "mean_abs_pred_delta": 3.700295478078078,
+      "mean_abs_actual_change_vs_base": 9.237659292642874
+    }
+  },
+  "notes": [
+    "Arrivals use prev-season per-90 rates and their ACTUAL season-t minutes (optimistic vs. app use).",
+    "Arrivals with no Big 5 minutes last season are not modeled; see coverage.",
+    "Per-window models are trained only on seasons before the window's target."
+  ]
+}
