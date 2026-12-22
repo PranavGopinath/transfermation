@@ -5,6 +5,7 @@ FBref serves scripts a Cloudflare browser check, so pages are saved by hand (Cmd
 file is matched to the URL it came from (canonical link / og:url / "saved from"
 comment), so file names don't matter.
 
+  pip install -r requirements.txt                      # scraper dependencies
   python fbref_import.py urls   2017-2018 2018-2019     # every page needed, one per line
   python fbref_import.py import ~/Downloads/fbref       # cache all saved pages found
   python fbref_import.py status 2017-2018 2018-2019     # what's still missing
