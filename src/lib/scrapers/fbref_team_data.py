@@ -1,70 +1,29 @@
-# fbref_pl_team_overview_tables.py
-# Scrapes TEAM ("Squad ...") tables from the PL overview page:
+# Scrapes TEAM ("Squad ...") tables from a league's season overview page, e.g.
 # https://fbref.com/en/comps/9/<SEASON>/<SEASON>-Premier-League-Stats
+# Usage: python fbref_team_data.py <league> <season> [<season> ...]
 
 import os
-import time
-import random
-import hashlib
 from io import StringIO
 from typing import Dict, List, Optional, Tuple
 
 import pandas as pd
-import requests
 from bs4 import BeautifulSoup, Comment
-from requests.adapters import HTTPAdapter
-from urllib3.util.retry import Retry
 
-SEASON = "2021-2022"                        
-COMP_ID = 13                                
-LEAGUE_SLUG = "Ligue-1"                
-OUT_DIR = os.path.join("..", "data")
-CACHE_HTML = True
-CACHE_DIR = ".cache_fbref"
+try:
+    from .fbref_http import fetch
+except ImportError:  # run as a script from this directory
+    from fbref_http import fetch
 
-def _sleep(a=0.6, b=1.6): time.sleep(random.uniform(a, b))
+# file prefix -> (FBref comp id, FBref URL slug, competition name)
+LEAGUES = {
+    "pl":         (9,  "Premier-League", "Premier League"),
+    "la-liga":    (12, "La-Liga",        "La Liga"),
+    "serie-a":    (11, "Serie-A",        "Serie A"),
+    "bundesliga": (20, "Bundesliga",     "Bundesliga"),
+    "ligue-1":    (13, "Ligue-1",        "Ligue 1"),
+}
+OUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data")
 
-HEADERS = {"User-Agent": "Mozilla/5.0"}
-
-def make_session() -> requests.Session:
-    s = requests.Session()
-    retry = Retry(
-        total=5,
-        backoff_factor=1.5,
-        status_forcelist=(429, 500, 502, 503, 504),
-        allowed_methods=["GET"],
-        raise_on_status=False,
-    )
-    s.headers.update(HEADERS)
-    s.mount("https://", HTTPAdapter(max_retries=retry))
-    s.mount("http://", HTTPAdapter(max_retries=retry))
-    return s
-
-SESSION = make_session()
-if CACHE_HTML:
-    os.makedirs(CACHE_DIR, exist_ok=True)
-
-def _fetch_html(url: str) -> str:
-    key = hashlib.sha1(url.encode()).hexdigest()
-    path = os.path.join(CACHE_DIR, key + ".html")
-    if CACHE_HTML and os.path.exists(path):
-        with open(path, "r", encoding="utf-8") as f:
-            return f.read()
-    print(f"Fetching: {url}")
-    resp = SESSION.get(url, timeout=30)
-    tries = 0
-    while resp.status_code == 429 and tries < 4:
-        wait = (2 ** tries) + random.uniform(0, 1.2)
-        print(f"429 Too Many Requests — backing off {wait:.1f}s")
-        time.sleep(wait)
-        resp = SESSION.get(url, timeout=30)
-        tries += 1
-    resp.raise_for_status()
-    html = resp.text
-    if CACHE_HTML:
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(html)
-    return html
 
 def _flatten_columns(df: pd.DataFrame) -> pd.DataFrame:
     if isinstance(df.columns, pd.MultiIndex):
@@ -144,9 +103,10 @@ def _extract_all_tables_from_overview(html: str) -> List[pd.DataFrame]:
             pass
     return frames
 
-def scrape_pl_team_overview_tables(season: str) -> Dict[str, pd.DataFrame]:
-    url = f"https://fbref.com/en/comps/{COMP_ID}/{season}/{season}-{LEAGUE_SLUG}-Stats"
-    html = _fetch_html(url); _sleep()
+def scrape_team_overview_tables(league: str, season: str) -> Dict[str, pd.DataFrame]:
+    comp_id, slug, _ = LEAGUES[league]
+    url = f"https://fbref.com/en/comps/{comp_id}/{season}/{season}-{slug}-Stats"
+    html = fetch(url)  # rate limited + cached; raises RateLimited on 429
 
     tables = _extract_all_tables_from_overview(html)
 
@@ -168,7 +128,7 @@ def scrape_pl_team_overview_tables(season: str) -> Dict[str, pd.DataFrame]:
     return labeled
 
 
-def merge_squad_sections_to_wide(sections: Dict[str, pd.DataFrame], season: str) -> pd.DataFrame:
+def merge_squad_sections_to_wide(sections: Dict[str, pd.DataFrame], season: str, comp_name: str) -> pd.DataFrame:
     """
     Merge all 'Squad …' tables into one wide team frame and attach Pts from standings.
     """
@@ -206,24 +166,27 @@ def merge_squad_sections_to_wide(sections: Dict[str, pd.DataFrame], season: str)
             wide = pd.merge(wide, st2, on="Squad", how="left")
 
     wide["Season"] = season
-    wide["Comp"] = "Premier League"
+    wide["Comp"] = comp_name
 
     wide.columns = [str(c).strip() for c in wide.columns]
     return wide
 
 
-if __name__ == "__main__":
-    os.makedirs(OUT_DIR, exist_ok=True)
-
-    sections = scrape_pl_team_overview_tables(SEASON)
+def scrape_league_season(league: str, season: str) -> str:
+    """Scrape one league-season and write <league>_<season>_team_merged.csv; returns the path."""
+    sections = scrape_team_overview_tables(league, season)
     if not sections:
-        print("⚠️ No sections found.")
-    else:
-        try:
-            wide = merge_squad_sections_to_wide(sections, SEASON)
-        except Exception as e:
-            raise
+        raise RuntimeError(f"No team sections found for {league} {season}")
+    wide = merge_squad_sections_to_wide(sections, season, LEAGUES[league][2])
+    os.makedirs(OUT_DIR, exist_ok=True)
+    out = os.path.join(OUT_DIR, f"{league}_{season.replace('-', '_')}_team_merged.csv")
+    wide.to_csv(out, index=False)
+    print(f"Saved merged team dataset: {out}")
+    return out
 
-        out_merged = os.path.join(OUT_DIR, f"ligue-1_{SEASON.replace('-', '_')}_team_merged.csv")
-        wide.to_csv(out_merged, index=False)
-        print(f"Saved merged team dataset: {out_merged}")
+
+if __name__ == "__main__":
+    import sys
+    league, *seasons = sys.argv[1:] or ["pl", "2024-2025"]
+    for season in seasons:
+        scrape_league_season(league, season)

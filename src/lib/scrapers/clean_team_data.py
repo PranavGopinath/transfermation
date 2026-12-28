@@ -89,8 +89,8 @@ def guess_season_from_filename(path):
 def guess_comp_from_filename(path):
     base = os.path.basename(path).lower()
     if base.startswith("pl_"): return "Premier League"
-    if base.startswith("laliga_"): return "La Liga"
-    if base.startswith("seriea_"): return "Serie A"
+    if base.startswith(("laliga_", "la-liga_")): return "La Liga"
+    if base.startswith(("seriea_", "serie-a_")): return "Serie A"
     if base.startswith("bundesliga_"): return "Bundesliga"
     if base.startswith("ligue1_") or base.startswith("ligue-1_"): return "Ligue 1"
     return pd.NA
@@ -100,8 +100,12 @@ def clean_team_df(raw: pd.DataFrame, season_hint=None, comp_hint=None) -> pd.Dat
 
     if "Season" not in df.columns or df["Season"].isna().all():
         df["Season"] = season_hint if season_hint else pd.NA
-    if "Comp" not in df.columns or df["Comp"].isna().all():
-        df["Comp"] = comp_hint if comp_hint else pd.NA
+    # The filename is the reliable source of the league: older merged files were
+    # all written with Comp="Premier League" regardless of league.
+    if comp_hint is not None and not pd.isna(comp_hint):
+        df["Comp"] = comp_hint
+    elif "Comp" not in df.columns:
+        df["Comp"] = pd.NA
 
     if "xGD" not in df.columns:
         df["xGD"] = compute_xgd(df)

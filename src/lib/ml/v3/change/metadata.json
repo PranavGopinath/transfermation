@@ -1,0 +1,160 @@
+{
+  "target": "change in xGD per game (season t minus t-1)",
+  "base_features": [
+    "prev_xgd_pg",
+    "prev_age",
+    "unseen_arrival_share",
+    "departure_share",
+    "league_premier_league",
+    "league_la_liga",
+    "league_serie_a",
+    "league_bundesliga",
+    "league_ligue_1"
+  ],
+  "delta_features": [
+    "d_npxg",
+    "d_xag",
+    "d_sca",
+    "d_prgp",
+    "d_prgc",
+    "d_tklint",
+    "d_blocks",
+    "d_clr",
+    "d_err",
+    "d_recov",
+    "d_aerwon",
+    "d_aerlost",
+    "d_gk_psxg_pm",
+    "d_onoff_xg",
+    "d_age"
+  ],
+  "alpha": 100.0,
+  "points_rates": {
+    "_pooled": {
+      "points_per_xgd": 0.7622956152799265,
+      "intercept": 1.3716219035733213,
+      "r2": 0.8241714958495263,
+      "n": 388
+    },
+    "Bundesliga": {
+      "points_per_xgd": 0.6841407310308879,
+      "intercept": 1.3750558938505746,
+      "r2": 0.8206110693908568,
+      "n": 72
+    },
+    "La Liga": {
+      "points_per_xgd": 0.8482283448741801,
+      "intercept": 1.3671331654060814,
+      "r2": 0.8157764725547078,
+      "n": 80
+    },
+    "Ligue 1": {
+      "points_per_xgd": 0.7374150943830867,
+      "intercept": 1.3762912588659502,
+      "r2": 0.786433512530541,
+      "n": 76
+    },
+    "Premier League": {
+      "points_per_xgd": 0.7342073424010804,
+      "intercept": 1.381017658860842,
+      "r2": 0.8514941346917392,
+      "n": 80
+    },
+    "Serie A": {
+      "points_per_xgd": 0.8464467075063714,
+      "intercept": 1.3591826826740958,
+      "r2": 0.8637622787713057,
+      "n": 80
+    }
+  },
+  "backtest": {
+    "pooled": {
+      "n": 249,
+      "xgd_mae_base": 0.24693782602422387,
+      "xgd_mae_full": 0.24825848141399653,
+      "pts_mae_base": 9.994291375768913,
+      "pts_mae_full": 9.837874628750553,
+      "slope": 0.40738101731513415,
+      "slope_ci95": [
+        -0.16849841979544922,
+        0.9885014684064124
+      ],
+      "corr": 0.07784973455817575,
+      "sign_agreement": 0.5543478260869565,
+      "mean_abs_transfer_effect_pts": 1.348019823210032
+    },
+    "by_window": {
+      "2021-2022->2022-2023": {
+        "n": 84,
+        "xgd_mae_base": 0.23026894003707074,
+        "xgd_mae_full": 0.24288171109294082,
+        "pts_mae_base": 9.502698517534863,
+        "pts_mae_full": 9.293356213803753,
+        "slope": -0.4043711178803674,
+        "slope_ci95": [
+          -1.3593728199219604,
+          0.7026416648217106
+        ],
+        "corr": -0.07688803240647936,
+        "sign_agreement": 0.46875,
+        "mean_abs_transfer_effect_pts": 1.3533650413235898
+      },
+      "2022-2023->2023-2024": {
+        "n": 83,
+        "xgd_mae_base": 0.2552116602448132,
+        "xgd_mae_full": 0.2488555290934681,
+        "pts_mae_base": 10.514365457569737,
+        "pts_mae_full": 10.382622093803894,
+        "slope": 1.1489333482294142,
+        "slope_ci95": [
+          -0.1958667568642757,
+          2.4243189833660623
+        ],
+        "corr": 0.1843186553238065,
+        "sign_agreement": 0.6379310344827587,
+        "mean_abs_transfer_effect_pts": 1.1769496360153253
+      },
+      "2023-2024->2024-2025": {
+        "n": 82,
+        "xgd_mae_base": 0.25563853556827204,
+        "xgd_mae_full": 0.25316206372585687,
+        "pts_mae_base": 9.971457855063935,
+        "pts_mae_full": 9.844283253824994,
+        "slope": 0.5719286657176706,
+        "slope_ci95": [
+          -0.17291309385315307,
+          1.494896845846287
+        ],
+        "corr": 0.12489776553313625,
+        "sign_agreement": 0.5645161290322581,
+        "mean_abs_transfer_effect_pts": 1.5157006429127369
+      }
+    }
+  },
+  "coefficients_per_sd": {
+    "prev_xgd_pg": -0.0666564903550382,
+    "unseen_arrival_share": -0.03812860629108855,
+    "prev_age": -0.03644134660310933,
+    "d_onoff_xg": 0.03247119312884442,
+    "d_age": -0.029899539368471357,
+    "d_gk_psxg_pm": 0.021894330327605138,
+    "departure_share": 0.020436150887992992,
+    "d_npxg": 0.019059570393486543,
+    "d_aerlost": -0.01757598582116221,
+    "league_serie_a": -0.014737193520208879,
+    "league_la_liga": 0.011696821161508733,
+    "d_prgc": 0.0113197425700804,
+    "league_premier_league": 0.007500718840363452,
+    "d_recov": -0.007112846977568067,
+    "d_xag": 0.006093884011213451,
+    "d_blocks": -0.00575118819431294,
+    "d_aerwon": 0.005542839762983412,
+    "d_sca": 0.00518618280847984,
+    "d_clr": 0.004914107870424858,
+    "d_prgp": -0.004065002968315299,
+    "league_ligue_1": -0.003691628852267457,
+    "d_tklint": -0.0017279370588875742,
+    "d_err": 0.0010691162647790547,
+    "league_bundesliga": -0.0008715514799918223
+  }
+}

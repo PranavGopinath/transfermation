@@ -13,9 +13,14 @@ interface PredictionSectionProps {
     delta: number;
     season_target: string;
     season_features_from: string;
+    range_level?: number;
+    delta_range?: [number, number];
+    points_with_range?: [number, number];
   } | null;
   predictionError: string | null;
 }
+
+const signed = (v: number) => `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(1)}`;
 
 export default function PredictionSection({
   predictImpact,
@@ -69,12 +74,30 @@ export default function PredictionSection({
             <div className="text-center">
               <div className="text-2xl sm:text-3xl font-bold text-primary">{prediction.points_with?.toFixed ? prediction.points_with.toFixed(1) : prediction.points_with}</div>
               <div className="text-xs sm:text-sm text-foreground">With Transfer</div>
+              {prediction.points_with_range && (
+                <div className="text-xs text-muted-foreground mt-1">
+                  likely {prediction.points_with_range[0].toFixed(0)}–{prediction.points_with_range[1].toFixed(0)}
+                </div>
+              )}
             </div>
             <div className="text-center">
               <div className={`text-2xl sm:text-3xl font-bold ${prediction.delta >= 0 ? 'text-primary' : 'text-destructive'}`}>{prediction.delta?.toFixed ? prediction.delta.toFixed(1) : prediction.delta}</div>
               <div className="text-xs sm:text-sm text-foreground">Delta (± points)</div>
+              {prediction.delta_range && (
+                <div className="text-xs text-muted-foreground mt-1">
+                  range {signed(prediction.delta_range[0])} to {signed(prediction.delta_range[1])}
+                </div>
+              )}
             </div>
           </div>
+          {prediction.delta_range && (
+            <p className="mt-3 text-xs text-muted-foreground">
+              Ranges are {Math.round((prediction.range_level ?? 0.8) * 100)}%: the delta range is how sure the model is
+              about this transfer; the points range is where season totals typically land.
+              {prediction.delta_range[0] < 0 && prediction.delta_range[1] > 0 &&
+                ' The delta range includes 0, so the model sees no clear effect either way.'}
+            </p>
+          )}
           <div className="mt-2 text-xs sm:text-sm text-foreground">Season: {prediction.season_target}</div>
         </div>
       )}

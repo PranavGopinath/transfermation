@@ -1,0 +1,6 @@
+# For the FBref scrapers and fbref_import.py (the API server uses the root requirements.txt).
+pandas>=2.2
+requests
+beautifulsoup4
+lxml
+html5lib

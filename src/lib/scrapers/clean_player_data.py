@@ -206,11 +206,11 @@ def load_and_clean(csv_path: str, season: str | None = None) -> pd.DataFrame:
     return clean_to_core_features(df, season=season)
 
 if __name__ == "__main__":
-    in_csv  = os.path.join("..", "data", "fbref_merged_2024_2025.csv")
-    out_dir = os.path.join("..", "data")
-    os.makedirs(out_dir, exist_ok=True)
-
-    cleaned = load_and_clean(in_csv, season="2024-2025")
-    out_csv = os.path.join(out_dir, "fbref_clean_2024_2025.csv")
-    cleaned.to_csv(out_csv, index=False)
-    print(f" Saved cleaned file: {out_csv} (shape={cleaned.shape})")
+    import sys
+    data_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data")
+    for season in sys.argv[1:] or ["2024-2025"]:
+        tag = season.replace("-", "_")
+        cleaned = load_and_clean(os.path.join(data_dir, f"fbref_merged_{tag}.csv"), season=season)
+        out_csv = os.path.join(data_dir, f"fbref_clean_{tag}.csv")
+        cleaned.to_csv(out_csv, index=False)
+        print(f" Saved cleaned file: {out_csv} (shape={cleaned.shape})")
