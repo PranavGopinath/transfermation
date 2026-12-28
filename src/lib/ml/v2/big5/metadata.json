@@ -30,5 +30,14 @@
     "Ligue 1": 9.547388326404294,
     "Premier League": 10.937067658815787,
     "Serie A": 10.727716232272593
-  }
+  },
+  "interval_percentiles": [
+    10,
+    90
+  ],
+  "test_residual_ppg_quantiles": [
+    -0.46417058958869906,
+    0.3840618995065114
+  ],
+  "n_bootstrap": 200
 }

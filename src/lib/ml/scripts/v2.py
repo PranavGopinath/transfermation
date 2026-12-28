@@ -41,6 +41,8 @@ SEASONS = F.available_seasons()
 FEATURE_SEASONS = SEASONS[:-1]
 TARGET_SEASONS = SEASONS[1:]
 TEST_SEASON = TARGET_SEASONS[-1]
+N_BOOT = 200         # bootstrap refits used for the transfer-delta range
+INTERVAL = (10, 90)  # percentiles reported, i.e. an 80% range
 CV_FOLDS = [dict(train=TARGET_SEASONS[:i], val=TARGET_SEASONS[i]) for i in range(1, len(TARGET_SEASONS) - 1)]
 RANDOM_SEED = 42
 
@@ -98,6 +100,20 @@ def within_league_spearman(df: pd.DataFrame, pred_col: str) -> float:
     return float(np.mean([spearmanr(g["points"], g[pred_col]).statistic for _, g in df.groupby("Comp")]))
 
 
+def bootstrap_models(tr: pd.DataFrame, model: str, features: list[str]) -> list[Pipeline]:
+    """Refit the model on clubs resampled with replacement. Resampling whole clubs (all of a
+    club's seasons together) respects that a club's seasons are correlated. The spread of a
+    transfer's predicted delta across these refits is the model's uncertainty about it."""
+    rng = np.random.default_rng(RANDOM_SEED)
+    by_club = {c: g for c, g in tr.groupby("Squad")}
+    clubs = list(by_club)
+    models = []
+    for _ in range(N_BOOT):
+        sample = pd.concat([by_club[c] for c in rng.choice(clubs, size=len(clubs))], ignore_index=True)
+        models.append(make_pipeline(model, features).fit(sample, sample.ppg))
+    return models
+
+
 def main():
     data = build_dataset()
     candidates = [(m, fs) for m in ("ridge", "xgb") for fs in FEATURE_SETS]
@@ -127,8 +143,15 @@ def main():
           f"ρ_league={m['within_league_spearman']:.3f}")
     print("  per-league MAE:", {k: round(v, 2) for k, v in per_league.items()})
 
+    # How far real season totals land from the prediction, per game so it scales to any league.
+    resid_ppg = (te.points - te.pred) / te.MP
+    resid_q = [float(np.percentile(resid_ppg, q)) for q in INTERVAL]
+    print(f"  {INTERVAL[1] - INTERVAL[0]}% of test seasons within {resid_q[0] * 38:+.1f} / {resid_q[1] * 38:+.1f} "
+          f"points (38 games) of the prediction")
+
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
     joblib.dump(pipe, MODELS_DIR / "pipeline.joblib")
+    joblib.dump(bootstrap_models(tr, best[0], FEATURE_SETS[best[1]]), MODELS_DIR / "bootstrap.joblib", compress=3)
     cv.to_csv(MODELS_DIR / "cv_results.csv", index=False)
     (te[["Squad", "Comp", "Season", "MP", "points", "pred"]]
      .rename(columns={"points": "actual"})
@@ -143,6 +166,9 @@ def main():
         "test_season": TEST_SEASON,
         "metrics": {f"test_{k}": float(v) for k, v in m.items()},
         "test_mae_by_league": per_league,
+        "interval_percentiles": list(INTERVAL),
+        "test_residual_ppg_quantiles": resid_q,
+        "n_bootstrap": N_BOOT,
     }, indent=2))
     print(f"Saved artifacts in {MODELS_DIR}")
 

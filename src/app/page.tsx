@@ -28,6 +28,9 @@ export default function Home() {
     delta: number;
     season_target: string;
     season_features_from: string;
+    range_level?: number;
+    delta_range?: [number, number];
+    points_with_range?: [number, number];
   } | null>(null);
   const [predicting, setPredicting] = useState(false);
   const [predictionError, setPredictionError] = useState<string | null>(null);
@@ -143,7 +146,7 @@ export default function Home() {
         } else if (response.status === 400) {
           errorMessage = "Invalid input data. Please check your minutes and selections.";
         } else if (response.status >= 500) {
-          errorMessage = "Invalid input data. Please check your minutes and selections.";
+          errorMessage = "Something went wrong on our side. Please try again.";
         }
         
         setPredictionError(errorMessage);

@@ -169,19 +169,24 @@ def predict_points_delta(request: WhatIfRequest):
             pass
 
         try:
-            from src.lib.ml.inference.simulator import predict_with_and_without_transfer
+            from src.lib.ml.inference.simulator import NotFound, predict_with_and_without_transfer
         except Exception as ie:
             raise HTTPException(status_code=500, detail=f"Simulator import failed: {ie}")
 
 
-        res = predict_with_and_without_transfer(
-            team=request.team_name,
-            target_season=request.target_season,
-            incoming_player_name=request.incoming_player_name,
-            projected_minutes_in=request.projected_minutes_in,
-            outgoing_minutes=request.outgoing_minutes,
-            cross_league_scale=request.cross_league_scale,
-        )
+        try:
+            res = predict_with_and_without_transfer(
+                team=request.team_name,
+                target_season=request.target_season,
+                incoming_player_name=request.incoming_player_name,
+                projected_minutes_in=request.projected_minutes_in,
+                outgoing_minutes=request.outgoing_minutes,
+                cross_league_scale=request.cross_league_scale,
+            )
+        except NotFound as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except ValueError as e:  # e.g. a target season we have no data before
+            raise HTTPException(status_code=400, detail=str(e))
         return {
             "team_name": request.team_name,
             "incoming_player_name": request.incoming_player_name,

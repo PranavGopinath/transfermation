@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -16,11 +17,36 @@ from src.lib.ml import features as F  # noqa: E402
 MODELS_DIR = ROOT / "src/lib/ml/v2/big5"
 PIPE = joblib.load(MODELS_DIR / "pipeline.joblib")
 META = json.loads((MODELS_DIR / "metadata.json").read_text())
+_BOOT_PATH = MODELS_DIR / "bootstrap.joblib"
+_BOOT: list | None = None
+
+
+class NotFound(ValueError):
+    """The team or player isn't in the data for the season the prediction is built from."""
+
+
+def _bootstrap_models() -> list:
+    global _BOOT
+    if _BOOT is None:
+        _BOOT = joblib.load(_BOOT_PATH) if _BOOT_PATH.exists() else []
+    return _BOOT
 
 
 def previous_season(season: str) -> str:
     y1 = int(season.split("-")[0])
     return f"{y1-1}-{y1}"
+
+
+def check_target_season(target_season: str) -> str:
+    """Validate a 'YYYY-YYYY' target season we have the previous season's data for; returns that season."""
+    m = re.fullmatch(r"(\d{4})-(\d{4})", target_season or "")
+    if not m or int(m[2]) != int(m[1]) + 1:
+        raise ValueError(f"target_season must look like 2025-2026, got {target_season!r}.")
+    prev = previous_season(target_season)
+    seasons = F.available_seasons()
+    if prev not in seasons:
+        raise ValueError(f"No data for {prev}, the season before {target_season}; data covers {seasons[0]} to {seasons[-1]}.")
+    return prev
 
 
 def _num(s):
@@ -179,7 +205,7 @@ def _team_league(team: str, season: str) -> str:
     tables = F.load_team_tables(season)
     row = tables[tables["Squad"].str.lower() == team.lower()]
     if row.empty:
-        raise ValueError(f"{team} not found in {season} league tables.")
+        raise NotFound(f"{team} not found in {season} league tables.")
     return row.iloc[0]["Comp"]
 
 
@@ -234,11 +260,11 @@ def build_feature_vector_with_swap(
     prev_players = F.load_players(prev)
     team_prev = prev_players[prev_players["Squad"].str.lower() == team.lower()].copy()
     if team_prev.empty:
-        raise ValueError(f"{team} not found in {prev} players.")
+        raise NotFound(f"{team} not found in {prev} players.")
 
     inc_rows = prev_players[prev_players["Player"].str.lower() == incoming_player_name.lower()]
     if inc_rows.empty:
-        raise ValueError(f"Incoming player {incoming_player_name} not found in season {prev}.")
+        raise NotFound(f"Incoming player {incoming_player_name} not found in season {prev}.")
     # A player who moved mid-season has one row per club; combine them into one season line.
     incoming_row = inc_rows.iloc[0].copy()
     if len(inc_rows) > 1:
@@ -259,19 +285,20 @@ def predict_with_and_without_transfer(
     outgoing_minutes: dict[str, int] | None = None,
     cross_league_scale: float = 1.0,
 ) -> dict:
-    prev = previous_season(target_season)
+    prev = check_target_season(target_season)
     league = _team_league(team, prev)
     matches = _league_matches(league, prev)
 
     # The model predicts points per game; scale by the league's schedule length.
-    base_pred = float(PIPE.predict(build_feature_vector_baseline(team, target_season))[0]) * matches
+    X_base = build_feature_vector_baseline(team, target_season)
     X_swap = build_feature_vector_with_swap(
         team, target_season, incoming_player_name, None,
         projected_minutes_in, outgoing_minutes, cross_league_scale,
     )
+    base_pred = float(PIPE.predict(X_base)[0]) * matches
     with_pred = float(PIPE.predict(X_swap)[0]) * matches
 
-    return {
+    out = {
         "season_target": target_season,
         "season_features_from": prev,
         "league": league,
@@ -280,3 +307,28 @@ def predict_with_and_without_transfer(
         "points_with": with_pred,
         "delta": with_pred - base_pred,
     }
+    out.update(_ranges(X_base, X_swap, with_pred, matches))
+    return out
+
+
+def _ranges(X_base: pd.DataFrame, X_swap: pd.DataFrame, with_pred: float, matches: int) -> dict:
+    """Two ranges, answering different questions (both are 80% by default):
+
+    delta_range: how sure the model is about this transfer's effect. The delta recomputed
+      under each bootstrap refit of the model. It reflects uncertainty in the model's
+      coefficients only; the backtest shows the model's transfer effects are themselves
+      weak, so treat a range that crosses 0 as "no clear effect".
+    points_with_range: where the season total would typically land. The prediction plus
+      the spread of real outcomes around predictions on the held-out test season.
+    """
+    pct = META.get("interval_percentiles", [10, 90])
+    out = {"range_level": (pct[1] - pct[0]) / 100}
+    boot = _bootstrap_models()
+    if boot:
+        X = pd.concat([X_base, X_swap], ignore_index=True)
+        deltas = np.array([np.diff(m.predict(X))[0] for m in boot]) * matches
+        out["delta_range"] = [float(v) for v in np.percentile(deltas, pct)]
+    q = META.get("test_residual_ppg_quantiles")
+    if q:
+        out["points_with_range"] = [with_pred + q[0] * matches, with_pred + q[1] * matches]
+    return out
